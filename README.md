@@ -2,6 +2,8 @@
 
 A reference sample for **browser game multiplayer**: a three.js game with **Rapier WebAssembly physics** and an **authoritative Node.js game server**, playable from any browser over secure WebSockets (`wss://`). The client is static files on a CDN; only a slim server image is deployed on [Edgegap](https://edgegap.com), which starts game servers on demand close to the players.
 
+![Browser Multiplayer with Rapier WASM](docs/images/card.jpg)
+
 **How do I make my browser or WebAssembly game multiplayer?** Run the game rules on an authoritative server that browsers reach over secure WebSockets (`wss://`), because browsers can't send raw UDP and a page served over `https://` may only open `wss://` connections. Host the client as static files on any CDN, and ship only the server in a slim container that Edgegap deploys on demand close to your players. In Edgegap, give the server's port the `WS` protocol with **TLS Upgrade** enabled, and connect to the deployment's host name and external port.
 
 This repository is that sample. The same guide is on the Edgegap docs: [Make Your Browser (WebAssembly) Game Multiplayer](https://docs.edgegap.com/browser-webassembly-games/make-your-browser-game-multiplayer).
@@ -85,28 +87,62 @@ The server reads its port from `PORT` (default `7777`), answers `GET /health` wi
 
 Before you start, [create a free Edgegap account](https://app.edgegap.com/auth/register). Edgegap orchestrates your game servers: each deployment starts on demand at the location closest to its players, and stops when the server says it's done.
 
-**Push the image.** Open [Container Registry](https://app.edgegap.com/registry-management/repositories/list) in the dashboard and note your project name, username and token. Then:
+**Set up with the API.** One script does the whole setup with your API token: it creates your registry project, builds the image, pushes it with a short-lived credential (deleted again afterwards), creates the application and a version, and deploys a server. Create an API token in the dashboard under **Account > API tokens**, then:
 
 ```bash
-echo "<REGISTRY_TOKEN>" | docker login registry.edgegap.com -u "<REGISTRY_USERNAME>" --password-stdin
-docker tag rapier-arena-server:20261118-1644 registry.edgegap.com/<PROJECT>/rapier-arena-server:20261118-1644
-docker push registry.edgegap.com/<PROJECT>/rapier-arena-server:20261118-1644
+export EDGEGAP_API_TOKEN="token <your API token>"
+node scripts/edgegap-setup.mjs
 ```
 
-The repository's `server-image.yml` workflow does the same on every push to `main` once you add the registry username and token as GitHub secrets.
+On PowerShell, set the variable with `$env:EDGEGAP_API_TOKEN = "token <your API token>"`. The script needs Node.js 22 and Docker, reuses the registry and application when they exist, tags the image with the UTC time (`YYYYMMDD-HHMM`), and ends by printing the address to paste into the client, for example `a1b2c3d4e5f6.pr.edgegap.net:31504`. `--app` picks another application name, `--no-deploy` stops after the version, and `--stop <request id>` stops the deployment.
 
-**Create the application and version.** In [Applications](https://app.edgegap.com/application-management/applications/list), create an application, then a version that points to `registry.edgegap.com/<PROJECT>/rapier-arena-server` and your tag, with:
+The same steps as plain API calls, with `$TOKEN` set to `token <your API token>`:
+
+```bash
+# 1. Registry project (idempotent, no body): returns registry_host and project
+curl -s -X POST https://api.edgegap.com/v3/container-registry -H "Authorization: $TOKEN"
+
+# 2. Short-lived push credential: returns id, username and secret
+curl -s -X POST https://api.edgegap.com/v3/container-registry/short-lived-credentials \
+  -H "Authorization: $TOKEN" -H "Content-Type: application/json" -d '{"label":"rapier-arena"}'
+
+# 3. Log in with the secret, push, then delete the credential
+echo "<secret>" | docker login registry.edgegap.com -u "<username>" --password-stdin
+docker tag rapier-arena-server:20261118-1644 registry.edgegap.com/<project>/rapier-arena:20261118-1644
+docker push registry.edgegap.com/<project>/rapier-arena:20261118-1644
+curl -s -X DELETE https://api.edgegap.com/v3/container-registry/short-lived-credentials/<id> -H "Authorization: $TOKEN"
+
+# 4. Application and version: port 7777, protocol WS, TLS Upgrade on
+curl -s -X POST https://api.edgegap.com/v1/app -H "Authorization: $TOKEN" -H "Content-Type: application/json" \
+  -d '{"name":"rapier-arena","is_active":true,"image":"<base64 icon>"}'
+curl -s -X POST https://api.edgegap.com/v1/app/rapier-arena/version -H "Authorization: $TOKEN" -H "Content-Type: application/json" -d '{
+  "name":"20261118-1644","is_active":true,"docker_repository":"registry.edgegap.com","registry_profile":"Edgegap",
+  "docker_image":"<project>/rapier-arena","docker_tag":"20261118-1644",
+  "req_cpu":256,"req_memory":512,"req_video":0,"max_duration":30,"restart_policy":"never",
+  "ports":[{"name":"gameport","port":7777,"protocol":"WS","to_check":true,"tls_upgrade":true}]}'
+
+# 5. Deploy near your IP, then read the address
+curl -s -X POST https://api.edgegap.com/v1/deploy -H "Authorization: $TOKEN" -H "Content-Type: application/json" \
+  -d '{"app_name":"rapier-arena","version_name":"20261118-1644","ip_list":["<your public IP>"]}'
+curl -s https://api.edgegap.com/v1/status/<request_id> -H "Authorization: $TOKEN"
+```
+
+The repository's `server-image.yml` workflow does the push on every push to `main` once you add your API token as the `EDGEGAP_API_TOKEN` GitHub secret: it requests a short-lived credential, pushes and deletes it.
+
+Prefer clicking? The dashboard offers the same steps in [Container Registry](https://app.edgegap.com/registry-management/repositories/list), [Applications](https://app.edgegap.com/application-management/applications/list) and **Deploy**.
+
+The application version the script creates has:
 
 * **Resources** of 0.25 vCPU and 512 MB memory,
 * **Port** `7777`, **Protocol** `WS`, **TLS Upgrade** enabled, **Name** `gameport`,
-* **Max duration** of 30 to 60 minutes, as a safety net for test deployments,
+* **Max duration** of 30 minutes, as a safety net for test deployments,
 * optionally `EMPTY_SHUTDOWN_MINUTES` as an environment variable.
 
 **TLS Upgrade is what makes `wss://` work.** With it, Edgegap terminates TLS on the port with a certificate for the deployment's host name and forwards plain WebSocket traffic to port `7777` in your container. Without it, browsers on HTTPS pages can't connect.
 
-**Deploy.** Choose the version and **Deploy**. Edgegap places the server near the player IP addresses it's given (yours, from the dashboard). When the deployment is **Ready**, its page shows:
+**Deploy.** The script deploys for you. Edgegap places the server near the player IP addresses it's given (yours, from `GET /v1/ip`). When the deployment is **Ready**, its status shows:
 
-* **Host**: the deployment's host name, e.g. `a1b2c3d4e5f6.pr.edgegap.net`,
+* **Host**: the deployment's host name, e.g. `a1b2c3d4e5f6.pr.edgegap.net` (`fqdn`),
 * **External port** of `gameport`: a port Edgegap picks at random for each deployment, e.g. `31504`.
 
 **Connect.** Open the client (locally, or the hosted page from the next step), enter `<host>:<external port>` and press **Connect**, or open the page with `?server=<host>:<external port>`. The client builds `wss://a1b2c3d4e5f6.pr.edgegap.net:31504` from it. Send the same link to a friend on another network: both of you land on the same authoritative server.
