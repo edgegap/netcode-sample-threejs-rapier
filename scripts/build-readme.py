@@ -20,6 +20,8 @@ header = """# Browser Game Multiplayer with three.js, Rapier (WASM) and Edgegap
 
 A reference sample for **browser game multiplayer**: a three.js game with **Rapier WebAssembly physics** and an **authoritative Node.js game server**, playable from any browser over secure WebSockets (`wss://`). The client is static files on a CDN; only a slim server image is deployed on [Edgegap](https://edgegap.com), which starts game servers on demand close to the players.
 
+![Browser Multiplayer with Rapier WASM](docs/images/card.jpg)
+
 """
 
 versions = """
