@@ -81,4 +81,5 @@ jobs:
         env:
           EDGEGAP_API_TOKEN: ${{ secrets.EDGEGAP_API_TOKEN }}
           CRED_ID: ${{ steps.registry.outputs.cred_id }}
-        run: curl -sS -X DELETE "https://api.edgegap.com/v3/container-registry/short-lived-credentials/$CRED_ID" -H "Authorization: $EDGEGAP_API_TOKEN"
+        run: |
+          curl -sS -X DELETE "https://api.edgegap.com/v3/container-registry/short-lived-credentials/$CRED_ID" -H "Authorization: $EDGEGAP_API_TOKEN"
